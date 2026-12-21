@@ -245,15 +245,19 @@ public final class TextEncryptorFactories {
         throw new IllegalStateException(
             className + " (" + KEY_PREFIX + id + ".encryptor) does not implement TextEncryptor");
       }
-      try {
-        return (TextEncryptor)
-            type.getConstructor(String.class, String.class).newInstance(password, salt);
-      } catch (NoSuchMethodException e) {
-        return (TextEncryptor) type.getConstructor().newInstance();
-      }
+      return (TextEncryptor) newInstance(type, password, salt);
     } catch (ReflectiveOperationException | LinkageError e) {
       throw new IllegalStateException(
           "Cannot create " + className + " (" + KEY_PREFIX + id + ".encryptor)", e);
+    }
+  }
+
+  private static Object newInstance(Class<?> type, String password, String salt)
+      throws ReflectiveOperationException {
+    try {
+      return type.getConstructor(String.class, String.class).newInstance(password, salt);
+    } catch (NoSuchMethodException _) {
+      return type.getConstructor().newInstance();
     }
   }
 }

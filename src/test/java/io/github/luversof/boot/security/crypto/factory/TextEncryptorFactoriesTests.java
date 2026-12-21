@@ -177,7 +177,8 @@ class TextEncryptorFactoriesTests {
 
   @Test
   void rejectsBadSettings() {
-    assertThatThrownBy(() -> TextEncryptorFactories.create("a", String.class.getName(), "p", "s"))
+    var notEncryptor = String.class.getName();
+    assertThatThrownBy(() -> TextEncryptorFactories.create("a", notEncryptor, "p", "s"))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("does not implement TextEncryptor");
     assertThatThrownBy(() -> TextEncryptorFactories.create("a", "no.such.Encryptor", "p", "s"))
