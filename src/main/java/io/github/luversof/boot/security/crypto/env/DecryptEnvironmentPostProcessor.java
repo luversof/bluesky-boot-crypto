@@ -50,12 +50,31 @@ public class DecryptEnvironmentPostProcessor implements EnvironmentPostProcessor
     environment.getPropertySources().remove(DECRYPTED_PROPERTY_SOURCE_NAME);
 
     var properties = merge(propertySources);
+    // merge 는 키를 글자 그대로 비교하므로 APP_SECRET 처럼 다른 표기로 덮어쓴 값은 여기서 찾는다
+    properties.replaceAll((key, value) -> effectiveValue(propertySources, key, value));
     decrypt(properties);
 
     if (!properties.isEmpty()) {
       propertySources.addFirst(
           new SystemEnvironmentPropertySource(DECRYPTED_PROPERTY_SOURCE_NAME, properties));
     }
+
+    // 지금은 Spring Boot 가 로그를 막아 두어 경고가 사라지므로 로그가 준비된 뒤에 남긴다
+    if (application != null) {
+      application.addInitializers(context -> TextEncryptorFactories.warnIfConfigMissing());
+    }
+  }
+
+  /** 자리표시자는 풀지 않는다. 풀면 {@code ${...}} 가 가리키는 암호문이 값 중간에 박힌다. */
+  private static Object effectiveValue(
+      PropertySources propertySources, String key, Object mergedValue) {
+    for (var source : propertySources) {
+      var value = source.getProperty(key);
+      if (value != null) {
+        return value;
+      }
+    }
+    return mergedValue;
   }
 
   protected Map<String, Object> merge(PropertySources propertySources) {

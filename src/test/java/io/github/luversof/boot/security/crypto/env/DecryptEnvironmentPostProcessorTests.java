@@ -8,8 +8,10 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.support.EncodedResource;
 import org.springframework.security.crypto.encrypt.Encryptors;
@@ -62,6 +64,37 @@ class DecryptEnvironmentPostProcessorTests {
         .postProcessEnvironment(environment, new SpringApplication());
 
     assertThat(environment.getProperty("app.list[0]")).isEqualTo("plain");
+  }
+
+  @Test
+  void environmentVariableOverridesLowerEncryptedOne() {
+    // 예전에는 키 표기가 달라 덮어쓴 것을 못 알아보고 아래 파일의 값이 이겼다
+    var encryptor = TextEncryptorFactories.getDelegatingTextEncryptor();
+    var environment = new StandardEnvironment();
+    environment
+        .getPropertySources()
+        .addLast(
+            new MapPropertySource(
+                "lower",
+                Map.of(
+                    "app.secret", encryptor.encrypt("low"),
+                    "app.other-secret", encryptor.encrypt("low"),
+                    "app.list[0]", encryptor.encrypt("first"),
+                    "app.list[1]", "user:${app.secret}")));
+    environment
+        .getPropertySources()
+        .addFirst(
+            new SystemEnvironmentPropertySource(
+                "test-systemEnvironment",
+                Map.of("APP_SECRET", "plain", "APP_OTHERSECRET", encryptor.encrypt("high"))));
+    ConfigurationPropertySources.attach(environment);
+
+    new DecryptEnvironmentPostProcessor().postProcessEnvironment(environment, null);
+
+    assertThat(environment.getProperty("app.secret")).isEqualTo("plain");
+    assertThat(environment.getProperty("app.other-secret")).isEqualTo("high");
+    assertThat(environment.getProperty("app.list[0]")).isEqualTo("first");
+    assertThat(environment.getProperty("app.list[1]")).isEqualTo("user:plain");
   }
 
   @Test

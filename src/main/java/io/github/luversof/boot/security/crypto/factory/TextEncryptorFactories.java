@@ -2,6 +2,7 @@ package io.github.luversof.boot.security.crypto.factory;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +20,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.UrlResource;
 import org.springframework.core.io.support.EncodedResource;
 import org.springframework.core.io.support.PropertiesLoaderUtils;
 import org.springframework.core.io.support.SpringFactoriesLoader;
@@ -69,6 +71,11 @@ public final class TextEncryptorFactories {
 
   // double-checked locking 용 참조이고 DelegatingTextEncryptor 는 final 필드와 ConcurrentHashMap 으로 스레드 안전함
   private static volatile DelegatingTextEncryptor delegatingTextEncryptor; // NOSONAR java:S3077
+
+  /** 설정 서버가 연결만 받고 답하지 않아도 앱 기동이 끝없이 멈추지 않게 한다. */
+  private static final int HTTP_TIMEOUT_MILLIS = 10_000;
+
+  private static volatile boolean configMissing;
 
   private TextEncryptorFactories() {}
 
@@ -142,10 +149,8 @@ public final class TextEncryptorFactories {
 
   static LoadedEncryptors load(String location) {
     if (location == null) {
-      log.warn(
-          "{} ({}) is not set: no text encryptor is configured and encrypted values stay as they are",
-          CONFIG_PROPERTY,
-          CONFIG_ENV);
+      configMissing = true;
+      warnIfConfigMissing();
       return new LoadedEncryptors(null, Map.of());
     }
     try {
@@ -155,12 +160,19 @@ public final class TextEncryptorFactories {
     }
   }
 
+  /** 설정이 필요했는데 위치가 없었으면 경고한다. 기동 중에 남긴 경고는 사라지므로 로그가 준비된 뒤 다시 부른다. */
+  public static void warnIfConfigMissing() {
+    if (configMissing) {
+      log.warn(
+          "{} ({}) is not set: no text encryptor is configured and encrypted values stay as they are",
+          CONFIG_PROPERTY,
+          CONFIG_ENV);
+    }
+  }
+
   /** 디렉터리면 파일 이름이 키, 내용이 값이다(k8s Secret 을 키별로 마운트한 모양). 아니면 properties 로 읽는다. */
   static Map<String, String> readSettings(String location) throws IOException {
-    Resource resource =
-        ResourceUtils.isUrl(location)
-            ? new DefaultResourceLoader().getResource(location)
-            : new FileSystemResource(location);
+    var resource = resource(location, HTTP_TIMEOUT_MILLIS);
     if (resource.isFile() && Files.isDirectory(resource.getFile().toPath())) {
       return readDirectory(resource.getFile().toPath());
     }
@@ -168,6 +180,23 @@ public final class TextEncryptorFactories {
     PropertiesLoaderUtils.loadProperties(new EncodedResource(resource, StandardCharsets.UTF_8))
         .forEach((key, value) -> settings.put(key.toString(), value.toString()));
     return settings;
+  }
+
+  static Resource resource(String location, int httpTimeoutMillis) throws IOException {
+    if (!ResourceUtils.isUrl(location)) {
+      return new FileSystemResource(location);
+    }
+    if (!location.startsWith("http")) {
+      return new DefaultResourceLoader().getResource(location);
+    }
+    return new UrlResource(location) {
+      @Override
+      protected void customizeConnection(URLConnection connection) throws IOException {
+        super.customizeConnection(connection);
+        connection.setConnectTimeout(httpTimeoutMillis);
+        connection.setReadTimeout(httpTimeoutMillis);
+      }
+    };
   }
 
   private static Map<String, String> readDirectory(Path directory) throws IOException {

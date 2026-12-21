@@ -63,12 +63,7 @@ public class DelegatingTextEncryptor implements TextEncryptor {
       Map<String, TextEncryptor> textEncryptorMap,
       String idPrefix,
       String idSuffix) {
-    this(
-        requireDefaultId(defaultTextEncryptorId, textEncryptorMap),
-        textEncryptorMap,
-        idPrefix,
-        idSuffix,
-        null);
+    this(requireDefaultId(defaultTextEncryptorId), textEncryptorMap, idPrefix, idSuffix, null);
   }
 
   /**
@@ -129,17 +124,9 @@ public class DelegatingTextEncryptor implements TextEncryptor {
     this.loaded = lazyLoader == null;
   }
 
-  private static String requireDefaultId(
-      String defaultTextEncryptorId, Map<String, TextEncryptor> textEncryptorMap) {
+  private static String requireDefaultId(String defaultTextEncryptorId) {
     if (defaultTextEncryptorId == null) {
       throw new IllegalArgumentException("defaultId cannot be null");
-    }
-    if (!textEncryptorMap.containsKey(defaultTextEncryptorId)) {
-      throw new IllegalArgumentException(
-          "defaultTextEncryptorId "
-              + defaultTextEncryptorId
-              + " is not found in "
-              + textEncryptorMap.keySet());
     }
     return defaultTextEncryptorId;
   }

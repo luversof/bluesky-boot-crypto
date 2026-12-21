@@ -3,13 +3,21 @@ package io.github.luversof.boot.security.crypto.factory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.security.crypto.encrypt.Encryptors;
 import org.springframework.security.crypto.encrypt.TextEncryptor;
 
@@ -57,6 +65,31 @@ class TextEncryptorFactoriesTests {
     assertThatThrownBy(() -> encryptor.encrypt("x"))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("bluesky-boot.crypto.config");
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void missingConfigIsWarnedAfterStartup(CapturedOutput output) {
+    TextEncryptorFactories.load(null);
+    var before = output.getAll().length();
+    var application = new SpringApplication(Object.class);
+    application.setWebApplicationType(WebApplicationType.NONE);
+
+    application.run().close();
+
+    // 기동 중 Spring Boot 가 로그를 막는 구간이 지난 뒤에 한 번 더 남긴다
+    assertThat(output.getAll().substring(before))
+        .contains("bluesky-boot.crypto.config (BLUESKY_BOOT_CRYPTO_CONFIG) is not set");
+  }
+
+  @Test
+  void silentSettingsServerTimesOut() throws Exception {
+    try (var server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      var url = "http://127.0.0.1:" + server.getLocalPort() + "/crypto.properties";
+      var resource = TextEncryptorFactories.resource(url, 200);
+
+      assertThatThrownBy(resource::getInputStream).isInstanceOf(SocketTimeoutException.class);
+    }
   }
 
   @Test
