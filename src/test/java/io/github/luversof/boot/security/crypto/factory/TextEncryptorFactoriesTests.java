@@ -3,61 +3,36 @@ package io.github.luversof.boot.security.crypto.factory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.security.crypto.encrypt.Encryptors;
+import org.springframework.security.crypto.encrypt.TextEncryptor;
 
 import io.github.luversof.boot.security.crypto.encrypt.BlueskyTextEncryptor;
 
 class TextEncryptorFactoriesTests {
 
-  /** 기본 키로 예전에 만든 값. 기본값을 바꾸면 이미 저장된 값이 모두 안 풀린다. */
-  private static final String GOLDEN_TEXT =
-      "{text}db48a52c359ca7a1fba8c9bd4d6f1cfdadadfccd17c66d83fdb775336d32bb0c";
+  private static final String TEXT_PASSWORD = "bluesky-boot.crypto.text.password";
 
-  private static final String GOLDEN_DELUX =
-      "{delux}6f333f61b4b2d103dad28d9f148e67c16de31a5c0e316e0341048aa4944b60261dd9a925f526d16b97003cb17e65";
+  private static final String TEXT_SALT = "bluesky-boot.crypto.text.salt";
+
+  private static final String SALT = "0123456789abcdef";
+
+  /** surefire 가 bluesky-boot.crypto.config 로 넘기는 테스트 전용 설정 */
+  private static final String TEST_CONFIG = "classpath:crypto-test.properties";
 
   @Test
-  void defaultKeyStillDecryptsExistingValues() {
+  void sharedInstanceUsesTheConfiguredKey() {
     var encryptor = TextEncryptorFactories.getDelegatingTextEncryptor();
+    var encrypted = encryptor.encrypt("secret");
 
-    assertThat(encryptor.decrypt(GOLDEN_TEXT)).isEqualTo("bluesky-golden");
-    assertThat(encryptor.decrypt(GOLDEN_DELUX)).isEqualTo("bluesky-golden");
-  }
-
-  @Test
-  void registeredEncryptorsKeepTheDefaultOnes() {
-    // 예전에는 spring.factories 로 등록하면 text·delux 가 빠져 기존 값이 암호문 그대로 넘어갔다
-    BlueskyTextEncryptor custom =
-        new BlueskyTextEncryptor() {
-          @Override
-          public String getEncryptorId() {
-            return "custom";
-          }
-
-          @Override
-          public boolean isDefaultEncryptor() {
-            return true;
-          }
-
-          @Override
-          public String encrypt(String text) {
-            return text;
-          }
-
-          @Override
-          public String decrypt(String encryptedText) {
-            return encryptedText;
-          }
-        };
-
-    var encryptor = TextEncryptorFactories.createFromBlueskyTextEncryptors(List.of(custom));
-
-    assertThat(encryptor.encrypt("x")).isEqualTo("{custom}x");
-    assertThat(encryptor.decrypt(GOLDEN_TEXT)).isEqualTo("bluesky-golden");
-    assertThat(encryptor.decrypt(GOLDEN_DELUX)).isEqualTo("bluesky-golden");
+    assertThat(encrypted).startsWith("{text}");
+    assertThat(encryptor.decrypt(encrypted)).isEqualTo("secret");
   }
 
   @Test
@@ -74,30 +49,206 @@ class TextEncryptorFactoriesTests {
   }
 
   @Test
-  void passwordAndSaltCanBeOverridden() {
-    System.setProperty("bluesky-boot.crypto.password", "other-pass");
-    System.setProperty("bluesky-boot.crypto.salt", "0123456789abcdef");
-    try {
-      var overridden = TextEncryptorFactories.createDelegatingTextEncryptor();
-      var encrypted = overridden.encrypt("secret");
+  void withoutConfigNothingIsEncryptedOrDecrypted() {
+    var encryptor = TextEncryptorFactories.createFromBlueskyTextEncryptors(List.of(), () -> null);
 
-      assertThat(overridden.decrypt(encrypted)).isEqualTo("secret");
-      // 다른 키라 기본 키로 만든 값은 못 푼다
-      assertThatThrownBy(() -> overridden.decrypt(GOLDEN_TEXT))
-          .isInstanceOf(IllegalStateException.class);
-    } finally {
-      System.clearProperty("bluesky-boot.crypto.password");
-      System.clearProperty("bluesky-boot.crypto.salt");
-    }
+    assertThat(encryptor.isEncrypted("{text}abc")).isFalse();
+    assertThat(encryptor.decrypt("{text}abc")).isEqualTo("{text}abc");
+    assertThatThrownBy(() -> encryptor.encrypt("x"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("bluesky-boot.crypto.config");
   }
 
   @Test
-  void emptySettingFallsBackToDefault() {
-    System.setProperty("bluesky-boot.crypto.password", "");
-    try {
-      assertThat(TextEncryptorFactories.setting("password", "fallback")).isEqualTo("fallback");
-    } finally {
-      System.clearProperty("bluesky-boot.crypto.password");
+  void configIsReadOnlyWhenFirstNeeded() {
+    var calls = new int[1];
+    var encryptor =
+        TextEncryptorFactories.createFromBlueskyTextEncryptors(
+            List.of(),
+            () -> {
+              calls[0]++;
+              return TEST_CONFIG;
+            });
+
+    assertThat(calls[0]).isZero();
+    var encrypted = encryptor.encrypt("secret");
+    assertThat(encryptor.decrypt(encrypted)).isEqualTo("secret");
+    assertThat(calls[0]).isOne();
+  }
+
+  @Test
+  void configOverridesSpringFactoriesButNotTheirDefault() {
+    var custom = new NamedNoOp("custom", true);
+    var sameIdAsConfig = new NamedNoOp("text", false);
+
+    var encryptor =
+        TextEncryptorFactories.createFromBlueskyTextEncryptors(
+            List.of(custom, sameIdAsConfig), () -> TEST_CONFIG);
+
+    assertThat(encryptor.encrypt("x")).isEqualTo("{custom}x");
+    // text 는 설정의 키로 바뀌어 no-op 이 아니다
+    assertThat(encryptor.encrypt("text", "x")).isNotEqualTo("{text}x");
+  }
+
+  @Test
+  void defaultEncryptorIdFromConfigWins() {
+    var loaded =
+        TextEncryptorFactories.toEncryptors(
+            Map.of(
+                TEXT_PASSWORD,
+                "pw",
+                TEXT_SALT,
+                SALT,
+                "bluesky-boot.crypto.text2.encryptor",
+                "delux",
+                "bluesky-boot.crypto.text2.password",
+                "pw2",
+                "bluesky-boot.crypto.text2.salt",
+                SALT,
+                "bluesky-boot.crypto.default-encryptor-id",
+                "text2"));
+
+    assertThat(loaded.defaultTextEncryptorId()).isEqualTo("text2");
+    assertThat(loaded.textEncryptorMap()).containsOnlyKeys("text", "text2");
+  }
+
+  @Test
+  void otherSettingsAreIgnored() {
+    // config server 의 합친 .properties 에는 다른 설정이 섞여 온다
+    var loaded =
+        TextEncryptorFactories.toEncryptors(
+            Map.of(
+                TEXT_PASSWORD,
+                "pw",
+                TEXT_SALT,
+                SALT,
+                "spring.datasource.password",
+                "x",
+                "bluesky-boot.connection-info.readers.a.properties.password",
+                "{text}x"));
+
+    assertThat(loaded.textEncryptorMap()).containsOnlyKeys("text");
+  }
+
+  @Test
+  void readsAPropertiesFileByPlainPath(@TempDir Path dir) throws Exception {
+    var file = dir.resolve("crypto.properties");
+    Files.writeString(file, TEXT_PASSWORD + "=pw\n" + TEXT_SALT + "=" + SALT + "\n");
+
+    assertThat(TextEncryptorFactories.readSettings(file.toString()))
+        .containsEntry(TEXT_PASSWORD, "pw")
+        .containsEntry(TEXT_SALT, SALT);
+  }
+
+  @Test
+  void readsADirectoryLikeAMountedSecret(@TempDir Path dir) throws Exception {
+    Files.writeString(dir.resolve(TEXT_PASSWORD), "pw\n");
+    Files.writeString(dir.resolve(TEXT_SALT), SALT + "\r\n");
+    Files.createDirectory(dir.resolve("..data"));
+    Files.writeString(dir.resolve("..data").resolve("ignored"), "x");
+
+    assertThat(TextEncryptorFactories.readSettings(dir.toString()))
+        .containsOnly(Map.entry(TEXT_PASSWORD, "pw"), Map.entry(TEXT_SALT, SALT));
+  }
+
+  @Test
+  void unreadableLocationFailsAndIsRetried() {
+    var location = new String[] {"classpath:missing-crypto.properties"};
+    var encryptor =
+        TextEncryptorFactories.createFromBlueskyTextEncryptors(List.of(), () -> location[0]);
+
+    assertThatThrownBy(() -> encryptor.encrypt("x"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("missing-crypto.properties");
+
+    location[0] = TEST_CONFIG;
+    assertThat(encryptor.encrypt("x")).startsWith("{text}");
+  }
+
+  @Test
+  void createsCustomEncryptorClasses() {
+    var withKey =
+        TextEncryptorFactories.create("a", PasswordSaltEncryptor.class.getName(), "pw", null);
+    var noArgs = TextEncryptorFactories.create("b", NoArgsEncryptor.class.getName(), null, null);
+
+    assertThat(withKey.encrypt("x")).isEqualTo("pw:null:x");
+    assertThat(noArgs.encrypt("x")).isEqualTo("x");
+  }
+
+  @Test
+  void rejectsBadSettings() {
+    assertThatThrownBy(() -> TextEncryptorFactories.create("a", String.class.getName(), "p", "s"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("does not implement TextEncryptor");
+    assertThatThrownBy(() -> TextEncryptorFactories.create("a", "no.such.Encryptor", "p", "s"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("no.such.Encryptor");
+    assertThatThrownBy(() -> TextEncryptorFactories.create("a", null, null, SALT))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("bluesky-boot.crypto.a.password");
+
+    var dotted = Map.of("bluesky-boot.crypto.a.b.password", "pw");
+    var cipher = Map.of("bluesky-boot.crypto.cipher.password", "pw");
+    assertThatThrownBy(() -> TextEncryptorFactories.toEncryptors(dotted))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("a.b");
+    assertThatThrownBy(() -> TextEncryptorFactories.toEncryptors(cipher))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("cipher");
+  }
+
+  public static class PasswordSaltEncryptor implements TextEncryptor {
+
+    private final String prefix;
+
+    public PasswordSaltEncryptor(String password, String salt) {
+      this.prefix = password + ":" + salt + ":";
+    }
+
+    @Override
+    public String encrypt(String text) {
+      return prefix + text;
+    }
+
+    @Override
+    public String decrypt(String encryptedText) {
+      return encryptedText.substring(prefix.length());
+    }
+  }
+
+  public static class NoArgsEncryptor implements TextEncryptor {
+
+    @Override
+    public String encrypt(String text) {
+      return text;
+    }
+
+    @Override
+    public String decrypt(String encryptedText) {
+      return encryptedText;
+    }
+  }
+
+  private record NamedNoOp(String id, boolean isDefault) implements BlueskyTextEncryptor {
+
+    @Override
+    public String getEncryptorId() {
+      return id;
+    }
+
+    @Override
+    public boolean isDefaultEncryptor() {
+      return isDefault;
+    }
+
+    @Override
+    public String encrypt(String text) {
+      return text;
+    }
+
+    @Override
+    public String decrypt(String encryptedText) {
+      return encryptedText;
     }
   }
 }

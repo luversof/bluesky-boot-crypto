@@ -86,6 +86,44 @@ class DelegatingTextEncryptorTests {
   }
 
   @Test
+  void lazyLoaderIsNotCalledForValuesThatAreNotOurs() {
+    var calls = new int[1];
+    var lazy =
+        new DelegatingTextEncryptor(
+            null,
+            Map.of(),
+            () -> {
+              calls[0]++;
+              return new DelegatingTextEncryptor.LoadedEncryptors(
+                  "lazy", Map.of("lazy", Encryptors.noOpText()));
+            });
+
+    // Spring Cloud 의 {cipher}, 메시지 자리표시자, JSON 값
+    assertThat(lazy.isEncrypted("{cipher}abc")).isFalse();
+    assertThat(lazy.isEncrypted("{0} is required")).isFalse();
+    assertThat(lazy.isEncrypted("{\"a\":1}")).isFalse();
+    assertThat(calls[0]).isZero();
+
+    assertThat(lazy.decrypt("{lazy}value")).isEqualTo("value");
+    assertThat(lazy.encrypt("value")).isEqualTo("{lazy}value");
+    assertThat(calls[0]).isOne();
+  }
+
+  @Test
+  void lazyLoaderDoesNotReplaceAddedEncryptors() {
+    var lazy =
+        new DelegatingTextEncryptor(
+            null,
+            Map.of(),
+            () ->
+                new DelegatingTextEncryptor.LoadedEncryptors(
+                    null, Map.of("a", Encryptors.text("pw", "0123456789abcdef"))));
+    lazy.addTextEncryptor("a", Encryptors.noOpText());
+
+    assertThat(lazy.encrypt("a", "x")).isEqualTo("{a}x");
+  }
+
+  @Test
   void encryptWithUnknownIdFailsWithTheId() {
     assertThatThrownBy(() -> encryptor.encrypt("nope", "x"))
         .isInstanceOf(IllegalArgumentException.class)
