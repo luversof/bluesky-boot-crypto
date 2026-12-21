@@ -3,6 +3,8 @@ package io.github.luversof.boot.security.crypto.encrypt;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -107,6 +109,35 @@ class DelegatingTextEncryptorTests {
     assertThat(lazy.decrypt("{lazy}value")).isEqualTo("value");
     assertThat(lazy.encrypt("value")).isEqualTo("{lazy}value");
     assertThat(calls[0]).isOne();
+  }
+
+  @Test
+  void unreadableSettingsAreNotEncryptedButDecryptStillFails() {
+    var lazy =
+        new DelegatingTextEncryptor(
+            null,
+            Map.of(),
+            () -> {
+              throw new UncheckedIOException("Cannot read", new IOException("down"));
+            });
+
+    // {baseUrl} 같은 남의 값 하나로 기동이 깨지면 안 된다
+    assertThat(lazy.isEncrypted("{baseUrl}/login/oauth2/code/{registrationId}")).isFalse();
+    assertThatThrownBy(() -> lazy.decrypt("{text}abc")).isInstanceOf(UncheckedIOException.class);
+  }
+
+  @Test
+  void invalidSettingsStillFailIsEncrypted() {
+    var lazy =
+        new DelegatingTextEncryptor(
+            null,
+            Map.of(),
+            () -> {
+              throw new IllegalStateException("bluesky-boot.crypto.text.password is required");
+            });
+
+    assertThatThrownBy(() -> lazy.isEncrypted("{text}abc"))
+        .isInstanceOf(IllegalStateException.class);
   }
 
   @Test

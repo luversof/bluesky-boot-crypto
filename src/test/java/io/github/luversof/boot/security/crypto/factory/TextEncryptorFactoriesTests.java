@@ -3,6 +3,7 @@ package io.github.luversof.boot.security.crypto.factory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
@@ -191,11 +192,31 @@ class TextEncryptorFactoriesTests {
         TextEncryptorFactories.createFromBlueskyTextEncryptors(List.of(), () -> location[0]);
 
     assertThatThrownBy(() -> encryptor.encrypt("x"))
-        .isInstanceOf(IllegalStateException.class)
+        .isInstanceOf(UncheckedIOException.class)
         .hasMessageContaining("missing-crypto.properties");
 
     location[0] = TEST_CONFIG;
     assertThat(encryptor.encrypt("x")).startsWith("{text}");
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void unreadableLocationLeavesValuesAndIsWarnedAfterStartup(CapturedOutput output) {
+    var encryptor =
+        TextEncryptorFactories.createFromBlueskyTextEncryptors(
+            List.of(), () -> "classpath:missing-crypto.properties");
+
+    assertThat(encryptor.isEncrypted("{baseUrl}/login")).isFalse();
+
+    var before = output.getAll().length();
+    var application = new SpringApplication(Object.class);
+    application.setWebApplicationType(WebApplicationType.NONE);
+    application.run().close();
+
+    assertThat(output.getAll().substring(before))
+        .contains("Cannot read text encryptor settings from classpath:missing-crypto.properties");
+    // 읽히면 경고 대상에서 빠진다(다른 테스트에 남지 않게)
+    TextEncryptorFactories.load(TEST_CONFIG);
   }
 
   @Test

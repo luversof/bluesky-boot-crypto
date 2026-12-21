@@ -1,5 +1,6 @@
 package io.github.luversof.boot.security.crypto.encrypt;
 
+import java.io.UncheckedIOException;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,7 +17,7 @@ import org.springframework.security.crypto.encrypt.TextEncryptor;
  * Spring
  *
  * <p>지연 로더를 주면 encryptor 일부를 처음 필요할 때 읽는다. 암호화할 때, 또는 아직 모르는 id 의 {@code {id}값} 을 만났을 때 한 번 읽는다.
- * 읽기에 실패하면 그 호출만 실패하고 다음 호출에서 다시 읽는다.
+ * 읽기에 실패하면 그 호출만 실패하고 다음 호출에서 다시 읽는다. 단 {@link #isEncrypted} 는 읽기 실패를 암호문이 아닌 것으로 본다.
  *
  * @author bluesky
  */
@@ -215,8 +216,17 @@ public class DelegatingTextEncryptor implements TextEncryptor {
     return this.textEncryptorMap.get(textEncryptorId).decrypt(extractEncryptedText(encryptedText));
   }
 
+  /**
+   * 지연 로더가 설정을 읽지 못하면({@link UncheckedIOException}) 암호문이 아닌 것으로 본다. {@code {baseUrl}} 처럼 이 라이브러리 값이
+   * 아닐 수도 있는 값 하나로 앱 기동이 깨지지 않게 하기 위해서다. 설정 내용이 잘못된 경우는 그대로 실패한다.
+   */
   public boolean isEncrypted(String encryptedText) {
-    return extractTextEncryptorId(encryptedText) != null;
+    try {
+      return extractTextEncryptorId(encryptedText) != null;
+    } catch (UncheckedIOException e) {
+      log.warn("{}: values that look encrypted stay as they are", e.getMessage());
+      return false;
+    }
   }
 
   private String extractTextEncryptorId(String encryptedText) {

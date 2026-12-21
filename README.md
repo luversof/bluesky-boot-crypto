@@ -119,12 +119,14 @@ Settings win over a `spring.factories` encryptor with the same id, and never rep
 <!--
 설정은 처음 필요할 때 읽습니다. `encrypt()` 를 부르거나, 아직 모르는 id 의 `{id}값` 을 만났을 때입니다.
 읽기에 실패하면 그 호출만 실패하고 다음 호출에서 다시 읽습니다. `http(s):` 는 10초 동안 답이 없으면 실패합니다.
+단 설정 복호화는 읽기 실패를 암호문이 아닌 것으로 보고 값을 그대로 둡니다. `{baseUrl}` 같은 다른 라이브러리 값 하나로 기동이 깨지지 않게 하기 위해서이고, 기동 뒤 경고를 남깁니다.
 `{cipher}`(Spring Cloud Config), `{0}` 같은 자리표시자, JSON 값으로는 읽지 않습니다.
 그래서 기동 시점 설정에 이 라이브러리의 암호문이 없는 앱(예: 설정 URL 을 내려주는 config server 자신)은 그 URL 이 아직 응답하지 않아도 뜹니다.
 -->
 
 Settings are read the first time they are needed: on `encrypt()`, or when a `{id}value` with an unknown id shows up.
 If reading fails, only that call fails and the next call reads again. An `http(s):` location fails after 10 seconds without an answer.
+Settings decryption is the exception: when reading fails it treats values as not encrypted and leaves them as they are, so one value of another library such as `{baseUrl}` cannot stop startup. A warning is logged after startup.
 `{cipher}` (Spring Cloud Config), placeholders such as `{0}` and JSON values do not trigger a read.
 So an app with no values of this library in its startup settings, such as the config server that serves the settings URL, starts even when that URL does not answer yet.
 

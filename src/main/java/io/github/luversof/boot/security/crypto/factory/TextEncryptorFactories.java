@@ -77,6 +77,9 @@ public final class TextEncryptorFactories {
 
   private static volatile boolean configMissing;
 
+  // 마지막으로 읽지 못한 위치. 읽히면 지운다
+  private static volatile String unreadableLocation;
+
   private TextEncryptorFactories() {}
 
   /** 앱 전체가 함께 쓰는 인스턴스. 처음 부를 때 한 번 만든다. 설정은 처음 필요할 때 읽는다. */
@@ -153,20 +156,33 @@ public final class TextEncryptorFactories {
       warnIfConfigMissing();
       return new LoadedEncryptors(null, Map.of());
     }
+    Map<String, String> settings;
     try {
-      return toEncryptors(readSettings(location));
+      settings = readSettings(location);
     } catch (IOException | UncheckedIOException e) {
-      throw new IllegalStateException("Cannot read text encryptor settings from " + location, e);
+      unreadableLocation = location;
+      var cause =
+          e instanceof UncheckedIOException unchecked ? unchecked.getCause() : (IOException) e;
+      // UncheckedIOException 이어야 DelegatingTextEncryptor.isEncrypted 가 기동을 깨지 않는다
+      throw new UncheckedIOException("Cannot read text encryptor settings from " + location, cause);
     }
+    unreadableLocation = null;
+    return toEncryptors(settings);
   }
 
-  /** 설정이 필요했는데 위치가 없었으면 경고한다. 기동 중에 남긴 경고는 사라지므로 로그가 준비된 뒤 다시 부른다. */
+  /** 설정이 필요했는데 위치가 없었거나 읽지 못했으면 경고한다. 기동 중에 남긴 경고는 사라지므로 로그가 준비된 뒤 다시 부른다. */
   public static void warnIfConfigMissing() {
     if (configMissing) {
       log.warn(
           "{} ({}) is not set: no text encryptor is configured and encrypted values stay as they are",
           CONFIG_PROPERTY,
           CONFIG_ENV);
+    }
+    var unreadable = unreadableLocation;
+    if (unreadable != null) {
+      log.warn(
+          "Cannot read text encryptor settings from {}: values that look encrypted stay as they are",
+          unreadable);
     }
   }
 
