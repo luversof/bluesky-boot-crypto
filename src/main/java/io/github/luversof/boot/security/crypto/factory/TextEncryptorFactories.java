@@ -167,7 +167,12 @@ public final class TextEncryptorFactories {
       throw new UncheckedIOException("Cannot read text encryptor settings from " + location, cause);
     }
     unreadableLocation = null;
-    return toEncryptors(settings);
+    var loaded = toEncryptors(settings);
+    // config server 는 application 이름이 틀려도 200 을 주므로 여기서 알려 주지 않으면 암호문이 조용히 남는다
+    if (loaded.textEncryptorMap().isEmpty() && loaded.defaultTextEncryptorId() == null) {
+      throw new IllegalStateException("No " + KEY_PREFIX + "<id>.* settings found in " + location);
+    }
+    return loaded;
   }
 
   /** 설정이 필요했는데 위치가 없었거나 읽지 못했으면 경고한다. 기동 중에 남긴 경고는 사라지므로 로그가 준비된 뒤 다시 부른다. */

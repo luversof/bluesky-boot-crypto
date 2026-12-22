@@ -123,7 +123,25 @@ class DelegatingTextEncryptorTests {
 
     // {baseUrl} 같은 남의 값 하나로 기동이 깨지면 안 된다
     assertThat(lazy.isEncrypted("{baseUrl}/login/oauth2/code/{registrationId}")).isFalse();
+    assertThat(lazy.isEncrypted("{noop}password")).isFalse();
     assertThatThrownBy(() -> lazy.decrypt("{text}abc")).isInstanceOf(UncheckedIOException.class);
+  }
+
+  @Test
+  void unreadableSettingsDoNotLetRealCipherTextThrough() {
+    // 예전에는 암호문이 그대로 비밀 값으로 쓰인 채 앱이 떴다
+    var lazy =
+        new DelegatingTextEncryptor(
+            null,
+            Map.of(),
+            () -> {
+              throw new UncheckedIOException("Cannot read", new IOException("down"));
+            });
+    var text = "{text}" + Encryptors.text("pw", "0123456789abcdef").encrypt("");
+    var delux = "{text2}" + Encryptors.delux("pw", "0123456789abcdef").encrypt("");
+
+    assertThatThrownBy(() -> lazy.isEncrypted(text)).isInstanceOf(UncheckedIOException.class);
+    assertThatThrownBy(() -> lazy.isEncrypted(delux)).isInstanceOf(UncheckedIOException.class);
   }
 
   @Test

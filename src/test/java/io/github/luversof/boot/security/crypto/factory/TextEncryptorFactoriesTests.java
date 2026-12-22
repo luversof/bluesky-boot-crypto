@@ -220,6 +220,22 @@ class TextEncryptorFactoriesTests {
   }
 
   @Test
+  void configWithoutAnyEncryptorFailsWithTheLocation(@TempDir Path dir) throws Exception {
+    // config server 는 application 이름이 틀려도 200 을 주고 crypto 키만 빠진다
+    var file = dir.resolve("typo.properties");
+    Files.writeString(file, "spring.application.name=other\n");
+    var location = file.toString();
+
+    assertThatThrownBy(() -> TextEncryptorFactories.load(location))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("typo.properties");
+
+    // spring.factories 의 encryptor 를 기본으로 고르기만 하는 설정은 정상이다
+    Files.writeString(file, "bluesky-boot.crypto.default-encryptor-id=custom\n");
+    assertThat(TextEncryptorFactories.load(location).defaultTextEncryptorId()).isEqualTo("custom");
+  }
+
+  @Test
   void createsCustomEncryptorClasses() {
     var withKey =
         TextEncryptorFactories.create("a", PasswordSaltEncryptor.class.getName(), "pw", null);

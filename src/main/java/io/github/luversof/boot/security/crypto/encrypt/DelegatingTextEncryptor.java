@@ -17,7 +17,7 @@ import org.springframework.security.crypto.encrypt.TextEncryptor;
  * Spring
  *
  * <p>지연 로더를 주면 encryptor 일부를 처음 필요할 때 읽는다. 암호화할 때, 또는 아직 모르는 id 의 {@code {id}값} 을 만났을 때 한 번 읽는다.
- * 읽기에 실패하면 그 호출만 실패하고 다음 호출에서 다시 읽는다. 단 {@link #isEncrypted} 는 읽기 실패를 암호문이 아닌 것으로 본다.
+ * 읽기에 실패하면 그 호출만 실패하고 다음 호출에서 다시 읽는다. 단 {@link #isEncrypted} 는 암호문 모양이 아닌 값이면 읽기 실패를 무시한다.
  *
  * @author bluesky
  */
@@ -34,6 +34,9 @@ public class DelegatingTextEncryptor implements TextEncryptor {
 
   /** Spring Cloud Config 가 푸는 {@code {cipher}} 는 이 라이브러리 대상이 아니므로 지연 로더를 부르지 않는다. */
   public static final String SPRING_CLOUD_CIPHER_ID = "cipher";
+
+  /** 내장 text·delux 가 만드는 암호문 모양. 가장 짧은 것도 IV 16바이트에 16바이트가 붙어 16진수 64자다. */
+  private static final Pattern HEX_CIPHER_TEXT = Pattern.compile("[0-9a-fA-F]{64,}");
 
   /** 지연 로더가 돌려주는 encryptor 와, 설정에서 정한 기본 id(없으면 null). */
   public record LoadedEncryptors(
@@ -218,12 +221,16 @@ public class DelegatingTextEncryptor implements TextEncryptor {
 
   /**
    * 지연 로더가 설정을 읽지 못하면({@link UncheckedIOException}) 암호문이 아닌 것으로 본다. {@code {baseUrl}} 처럼 이 라이브러리 값이
-   * 아닐 수도 있는 값 하나로 앱 기동이 깨지지 않게 하기 위해서다. 설정 내용이 잘못된 경우는 그대로 실패한다.
+   * 아닐 수도 있는 값 하나로 앱 기동이 깨지지 않게 하기 위해서다. 값이 내장 encryptor 의 암호문 모양이면 암호문이 비밀 값으로 쓰이지 않게 그대로 실패하고, 설정
+   * 내용이 잘못된 경우도 그대로 실패한다.
    */
   public boolean isEncrypted(String encryptedText) {
     try {
       return extractTextEncryptorId(encryptedText) != null;
     } catch (UncheckedIOException e) {
+      if (HEX_CIPHER_TEXT.matcher(extractEncryptedText(encryptedText)).matches()) {
+        throw e;
+      }
       log.warn("{}: values that look encrypted stay as they are", e.getMessage());
       return false;
     }
@@ -257,7 +264,7 @@ public class DelegatingTextEncryptor implements TextEncryptor {
     return textEncryptorId;
   }
 
-  /** {@link #extractTextEncryptorId} 가 ID 를 찾은 값에만 부른다. */
+  /** {@link #extractTextEncryptorId} 가 접두사와 접미사를 찾은 값에만 부른다. */
   private String extractEncryptedText(String encryptedText) {
     return encryptedText.substring(
         encryptedText.indexOf(this.idSuffix, this.idPrefix.length()) + this.idSuffix.length());
